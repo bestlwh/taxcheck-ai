@@ -59,3 +59,53 @@ def export(body:dict):
    for col in ws.columns:
     letter=col[0].column_letter;ws.column_dimensions[letter].width=min(55,max(13,len(str(col[0].value))*2+4))
  b.seek(0);return StreamingResponse(b,media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',headers={'Content-Disposition':'attachment; filename=TaxCheck_review.xlsx'})
+
+# Corporate tax adjustment pilot (separate from voucher ML).
+from tax_engine import scan_ledger,depreciation,summarize
+import csv
+TAX_COLS=['거래일자','계정과목','적요','차변금액','대변금액']
+TAX_DEMO=[
+ ['2026-03-31','법인세비용','법인세 비용 계상',12000000,0],
+ ['2026-03-31','미지급법인세','법인세 납부',12000000,0],
+ ['2026-06-30','세금과공과','자동차세',520000,0],
+ ['2026-08-13','세금과공과','주정차 과태료',80000,0],
+ ['2026-09-30','세금과공과','재산세',1250000,0],
+ ['2026-10-25','잡손실','부가가치세 가산세',350000,0],
+ ['2026-08-31','선급법인세','법인세 중간예납',3000000,0],
+ ['2026-12-31','감가상각비','기계장치 감가상각비',25000000,0]]
+def demo_ledger():return pd.DataFrame(TAX_DEMO,columns=TAX_COLS)
+@app.get('/tax')
+def tax_home():return FileResponse(ROOT/'tax.html',headers={'Cache-Control':'no-store'})
+@app.get('/api/tax/demo')
+def tax_demo():return scan_ledger(demo_ledger())
+@app.get('/api/tax/sample')
+def tax_sample():
+ b=io.StringIO();w=csv.writer(b);w.writerow(TAX_COLS);w.writerows(TAX_DEMO)
+ return StreamingResponse(io.BytesIO(b.getvalue().encode('utf-8-sig')),media_type='text/csv',headers={'Content-Disposition':'attachment; filename=tax_ledger_sample.csv'})
+@app.post('/api/tax/scan')
+async def tax_scan(file:UploadFile=File(...)):
+ try:return scan_ledger(await read(file,'계정별원장'))
+ except Exception as e:raise HTTPException(400,str(e))
+@app.post('/api/tax/depreciation')
+def tax_depreciation(body:dict):
+ try:return depreciation(body.get('book'),body.get('limit'),body.get('prior'))
+ except (ValueError,TypeError) as e:raise HTTPException(400,str(e))
+@app.post('/api/tax/summary')
+def tax_summary(body:dict):
+ try:return summarize(body.get('profit'),body.get('items'))
+ except (ValueError,TypeError,AttributeError) as e:raise HTTPException(400,str(e))
+@app.post('/api/tax/export')
+def tax_export(body:dict):
+ try:
+  result=summarize(body.get('profit'),body.get('items'))
+  overview=pd.DataFrame([{'항목':'법인명','내용':str(body.get('corp',''))[:100]},{'항목':'사업연도','내용':'2026-01-01 ~ 2026-12-31'},{'항목':'비고','내용':'검토용 집계표. 공식 신고서식 아님.'}]+[{'항목':k,'내용':v} for k,v in result.items() if k!='조정내역'])
+  detail=pd.DataFrame(result['조정내역'],columns=['항목','조정구분','금액','소득처분','근거'])
+  b=io.BytesIO()
+  with pd.ExcelWriter(b,engine='openpyxl') as w:
+   for name,d in [('소득금액조정 검토표',overview),('조정내역',detail)]:
+    for c in d.columns:d[c]=d[c].map(lambda x:"'"+x if isinstance(x,str) and x.startswith(('=','+','-','@')) else x)
+    d.to_excel(w,index=False,sheet_name=name);ws=w.sheets[name];ws.freeze_panes='A2';ws.auto_filter.ref=ws.dimensions
+    for col in ws.columns:ws.column_dimensions[col[0].column_letter].width=28
+  b.seek(0)
+  return StreamingResponse(b,media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',headers={'Content-Disposition':'attachment; filename=TaxCheck_corporate_tax.xlsx'})
+ except (ValueError,TypeError,AttributeError) as e:raise HTTPException(400,str(e))
