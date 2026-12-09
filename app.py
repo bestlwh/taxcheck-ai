@@ -65,7 +65,7 @@ from tax_engine import scan_ledger,depreciation,summarize
 import csv
 TAX_COLS=['거래일자','계정과목','적요','차변금액','대변금액']
 TAX_DEMO=[
- ['2026-03-31','법인세비용','법인세 비용 계상',12000000,0],
+ ['2026-12-31','법인세비용','당기 법인세 비용 계상',12000000,0],
  ['2026-03-31','미지급법인세','법인세 납부',12000000,0],
  ['2026-06-30','세금과공과','자동차세',520000,0],
  ['2026-08-13','세금과공과','주정차 과태료',80000,0],
@@ -109,3 +109,22 @@ def tax_export(body:dict):
   b.seek(0)
   return StreamingResponse(b,media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',headers={'Content-Disposition':'attachment; filename=TaxCheck_corporate_tax.xlsx'})
  except (ValueError,TypeError,AttributeError) as e:raise HTTPException(400,str(e))
+
+def _tax_smoke_test():
+ rows=scan_ledger(demo_ledger())
+ assert len(rows)==7
+ assert sum(r['검토구분']=='손금불산입 검토' for r in rows)==3
+ assert sum(r['검토구분']=='비용 계상 여부 확인' for r in rows)==2
+ a=depreciation(25000000,18000000,3000000)
+ assert a['당기상각부인액']==7000000 and a['차기이월상각부인액']==10000000
+ b=depreciation(10000000,18000000,3000000)
+ assert b['시인부족액']==8000000 and b['당기추인액']==3000000 and b['차기이월상각부인액']==0
+ c=depreciation(18000000,18000000,3000000)
+ assert c['당기추인액']==0 and c['차기이월상각부인액']==3000000
+ d=summarize(150000000,[{'id':'1','항목':'법인세 등','조정구분':'손금불산입','금액':12430000,'소득처분':'기타사외유출'},{'id':'2','항목':'감가상각비','조정구분':'손금불산입','금액':7000000,'소득처분':'유보'},{'id':'3','항목':'상각부인액 추인','조정구분':'손금산입','금액':2000000,'소득처분':'△유보'}])
+ assert d['조정후소득금액']==167430000
+ try:depreciation(-1,0,0)
+ except ValueError:pass
+ else:raise AssertionError('Negative depreciation accepted')
+ print('Corporate tax startup checks passed',flush=True)
+_tax_smoke_test()
