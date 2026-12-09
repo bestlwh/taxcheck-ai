@@ -4,7 +4,7 @@ from fastapi import FastAPI,UploadFile,File,Form,HTTPException
 from fastapi.responses import FileResponse,StreamingResponse
 from engine import analyze, COLS
 ROOT=Path(__file__).parent
-app=FastAPI(title='TaxCheck AI v1.2')
+app=FastAPI(title='TaxCheck AI v1.2.2')
 @app.get('/')
 def home():return FileResponse(ROOT/'index.html')
 @app.get('/api/metrics')
@@ -45,15 +45,15 @@ async def read(file, label):
  raise ValueError(label+': CSV 또는 XLSX 파일 내용을 읽을 수 없습니다.')
 @app.post('/api/analyze')
 async def upload(history:UploadFile=File(...),current:UploadFile=File(...),month:str=Form(...)):
- try:return analyze(await read(history,'과거 확정자료'),await read(current,'당월자료'),month)
+ try:return analyze(await read(history,'과거 전표'),await read(current,'당월 전표'),month)
  except Exception as e:raise HTTPException(400,str(e))
 @app.post('/api/export')
 def export(body:dict):
  if len(body.get('전표',[]))>50000 or len(body.get('정기거래',[]))>50000:raise HTTPException(400,'최대 50,000건')
  b=io.BytesIO()
  with pd.ExcelWriter(b,engine='openpyxl') as w:
-  for key,name in [('전표','전표 검토내역'),('정기거래','반복거래 누락후보')]:
-   d=pd.DataFrame(body.get(key,[]))
+  for key,name in [('전표','전표 검토내역'),('정기거래','정기 거래 누락 의심')]:
+   d=pd.DataFrame(body.get(key,[])).rename(columns={'과거기장내역':'과거 전표내역','이전중앙값':'과거 거래금액 중앙값','형식점검':'전표 입력 오류','우선검토':'검토 대상','추천계정과목':'추천 계정과목','확인구분':'확인 구분','확인사항':'확인사항','검토결과':'검토 결과','이전계정과목':'과거 계정과목'})
    for c in d.select_dtypes(include='object'):d[c]=d[c].map(lambda x:"'"+x if isinstance(x,str) and x.startswith(('=','+','-','@')) else x)
    d.to_excel(w,index=False,sheet_name=name);ws=w.sheets[name];ws.freeze_panes='A2';ws.auto_filter.ref=ws.dimensions
    for col in ws.columns:
