@@ -128,3 +128,12 @@ def _tax_smoke_test():
  else:raise AssertionError('Negative depreciation accepted')
  print('Corporate tax startup checks passed',flush=True)
 _tax_smoke_test()
+
+from tax_engine import entertainment, donation, vehicle, extended_checks
+extended_checks()
+@app.post('/api/tax/extra/{kind}')
+def tax_extra(kind:str,body:dict):
+ fn={'entertainment':entertainment,'donation':donation,'vehicle':vehicle}.get(kind)
+ if fn is None:raise HTTPException(404)
+ try:return fn(body)
+ except (ValueError,TypeError,AttributeError) as e:raise HTTPException(400,str(e))
