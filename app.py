@@ -15,17 +15,37 @@ def demo():return analyze(pd.read_csv(ROOT/'data/history.csv'),pd.read_csv(ROOT/
 def sample(kind:str):
  if kind not in ('history','current'):raise HTTPException(404)
  return FileResponse(ROOT/'data'/f'{kind}.csv',filename=f'{kind}_sample.csv')
-async def read(file):
+async def read(file, label):
  data=await file.read(15*1024*1024+1)
- if len(data)>15*1024*1024:raise ValueError('파일당 최대 15MB')
- if file.filename.lower().endswith('.xlsx'):return pd.read_excel(io.BytesIO(data))
- if file.filename.lower().endswith('.csv'):
-  try:return pd.read_csv(io.BytesIO(data),encoding='utf-8-sig')
-  except UnicodeDecodeError:return pd.read_csv(io.BytesIO(data),encoding='cp949')
- raise ValueError('CSV 또는 XLSX 파일을 선택하세요.')
+ if len(data)>15*1024*1024:raise ValueError(label+': 파일당 최대 15MB')
+ if not data:raise ValueError(label+': 빈 파일입니다.')
+ # Detect actual file contents, since some browsers omit or alter filenames.
+ if data.startswith(b'PK\x03\x04'):
+  import zipfile
+  try:
+   with zipfile.ZipFile(io.BytesIO(data)) as z:
+    if 'xl/workbook.xml' not in z.namelist():raise ValueError('ZIP 압축을 먼저 해제한 후 CSV 또는 XLSX 파일을 선택하세요.')
+    if sum(i.file_size for i in z.infolist())>100*1024*1024:raise ValueError('압축 해제된 파일이 너무 큽니다.')
+   return pd.read_excel(io.BytesIO(data),engine='openpyxl')
+  except ValueError as e:raise ValueError(label+': '+str(e)) from e
+  except Exception as e:raise ValueError(label+': XLSX 파일을 읽을 수 없습니다.') from e
+ if data.startswith(b'\xd0\xcf\x11\xe0'):
+  raise ValueError(label+': 구형 XLS 형식은 Excel에서 XLSX로 저장해 주세요.')
+ encodings=['utf-16'] if data.startswith((b'\xff\xfe',b'\xfe\xff')) else ['utf-8-sig','cp949']
+ for encoding in encodings:
+  try:
+   decoded=data.decode(encoding)
+  except UnicodeDecodeError:continue
+  if '\x00' in decoded:break
+  try:
+   df=pd.read_csv(io.StringIO(decoded))
+   if len(df.columns)<2:raise ValueError('CSV 열 구분 또는 파일 형식 확인')
+   return df
+  except Exception as e:raise ValueError(label+': CSV 내용을 읽을 수 없습니다. CSV 또는 XLSX 양식인지 확인하세요.') from e
+ raise ValueError(label+': CSV 또는 XLSX 파일 내용을 읽을 수 없습니다.')
 @app.post('/api/analyze')
 async def upload(history:UploadFile=File(...),current:UploadFile=File(...),month:str=Form(...)):
- try:return analyze(await read(history),await read(current),month)
+ try:return analyze(await read(history,'과거 확정자료'),await read(current,'당월자료'),month)
  except Exception as e:raise HTTPException(400,str(e))
 @app.post('/api/export')
 def export(body:dict):
