@@ -48,15 +48,17 @@ def depreciation(book,limit,prior):
 def summarize(profit,items):
     profit=money(profit,True)
     if not isinstance(items,list) or len(items)>10000:raise ValueError('조정 항목 수를 확인해 주세요.')
-    plus=minus=0;clean=[];seen=set()
+    plus=minus=donation_add=donation_sub=0;clean=[];seen=set()
     for r in items:
         ident=str(r.get('id',''));name=str(r.get('항목','')).strip();kind=r.get('조정구분');disp=r.get('소득처분');amt=money(r.get('금액'))
         if not ident or ident in seen or not name or kind not in KINDS or disp not in DISPOSALS or amt<=0:raise ValueError('조정 항목, 금액, 소득처분 및 중복 여부를 확인해 주세요.')
         seen.add(ident)
-        if kind in KINDS[:2]:plus+=amt
+        if ident in ('X:donation:sp','X:donation:gen') and kind=='손금불산입':donation_add+=amt
+        elif ident in ('X:donation:spold','X:donation:genold') and kind=='손금산입':donation_sub+=amt
+        elif kind in KINDS[:2]:plus+=amt
         else:minus+=amt
         clean.append({'항목':name,'조정구분':kind,'금액':amt,'소득처분':disp,'근거':str(r.get('근거',''))})
-    return {'결산서상당기순손익':profit,'익금산입및손금불산입':plus,'손금산입및익금불산입':minus,'조정후소득금액':profit+plus-minus,'조정내역':clean}
+    return {'결산서상당기순손익':profit,'익금산입및손금불산입':plus,'손금산입및익금불산입':minus,'차가감소득금액':profit+plus-minus,'기부금한도초과액':donation_add,'기부금한도초과이월액손금산입':donation_sub,'조정후소득금액':profit+plus-minus+donation_add-donation_sub,'조정내역':clean}
 
 def entertainment(b):
     revenue,expense,bad=map(money,(b.get('revenue'),b.get('expense'),b.get('bad')))
@@ -82,8 +84,8 @@ def donation(b):
 def vehicle(b):
     dep,other,prior=map(money,(b.get('dep'),b.get('other'),b.get('prior')))
     insurance,record,half=b.get('insurance'),b.get('record'),b.get('half')
-    if insurance not in ('yes','no') or record not in ('yes','no') or half not in ('yes','no'):raise ValueError('보험, 운행기록 및 법인 유형을 확인해 주세요.')
-    total=dep+other;cap=7500000 if half=='yes' else 15000000;dcap=4000000 if half=='yes' else 8000000
+    if insurance not in ('yes','no') or record not in ('yes','no') or half!='no':raise ValueError('일반 법인의 업무용승용차만 지원합니다.')
+    total=dep+other;cap=15000000;dcap=8000000
     if insurance=='no':n,d=0,1
     elif record=='yes':
         n,d=money(b.get('businessKm')),money(b.get('totalKm'))
