@@ -82,29 +82,29 @@ def analyze(history,current,month):
  except Exception:raise ValueError('검토월은 YYYY-MM 형식으로 입력하세요.')
  h=normalize(history);d=normalize(current);end=start+pd.offsets.MonthBegin(1)
  if h['_date'].isna().any() or d['_date'].isna().any():raise ValueError('거래일자 형식을 확인하세요.')
- if (h['_date']>=start).any():raise ValueError('과거 확정자료에는 검토월 이전 전표만 포함하세요.')
- if (~d['_date'].between(start,end,inclusive='left')).any():raise ValueError('당월자료에는 검토월의 전표만 포함하세요.')
+ if (h['_date']>=start).any():raise ValueError('과거 전표에는 검토월 이전 전표만 포함해 주세요.')
+ if (~d['_date'].between(start,end,inclusive='left')).any():raise ValueError('당월 전표에는 검토월에 해당하는 전표만 포함해 주세요.')
  if not h['매입매출구분'].isin(['매입','매출']).all() or not d['매입매출구분'].isin(['매입','매출']).all():raise ValueError('매입매출구분은 매입 또는 매출로 입력하세요.')
- if h[['수임처','거래처','계정과목','매입매출구분']].eq('').any(axis=None) or h['공급가액'].isna().any():raise ValueError('과거 확정자료의 필수 항목 및 금액을 확인하세요.')
+ if h[['수임처','거래처','계정과목','매입매출구분']].eq('').any(axis=None) or h['공급가액'].isna().any():raise ValueError('과거 전표의 필수 항목과 금액을 확인해 주세요.')
  prof=profiles(h);x,details=features(d,prof);bundle=joblib.load(ROOT/'models/model.joblib');pred=bundle['model'].predict(x);conf=bundle['model'].predict_proba(x).max(axis=1);out=[]
  duplicate=d.duplicated(['수임처','_date','매입매출구분','거래처','공급가액','부가세'],keep=False)&d['거래처'].ne('')&d['공급가액'].notna();cross=d.groupby(['수임처','_date','매입매출구분','거래처','공급가액','부가세'],dropna=False)['증빙구분'].transform('nunique')>1
  for i,(r,p) in enumerate(zip(d.to_dict('records'),details)):
-  notes=[];types=[];rec='';evidence='이전 동일 거래처 전표 없음' if not p['n'] else f"이전 {p['n']}건 · {p['top']} {p['counts'].get(p['top'],0)}건"
+  notes=[];types=[];rec='';evidence='같은 거래처의 과거 전표가 없습니다.' if not p['n'] else f"과거 전표 {p['n']}건 중 {p['top']} {p['counts'].get(p['top'],0)}건"
   if r['매입매출구분']=='매입' and p['n']>=3 and conf[i]>=bundle['threshold'] and pred[i]!=r['계정과목']:
-   rec=str(pred[i]);types.append('계정과목 확인');notes.append(f'현재 {r["계정과목"]} / 모델 추천 {rec}. 적요·증빙으로 확인')
+   rec=str(pred[i]);types.append('계정과목 확인');notes.append(f'현재 계정과목은 {r["계정과목"]}이며, AI 추천 계정과목은 {rec}입니다. 적요와 증빙을 확인해 주세요.')
   ratio=x.iloc[i]['금액비율']
-  if p['n']>=3 and pd.notna(ratio) and ratio>=3:types.append('고액 거래 확인');notes.append(f'이전 동일 거래처 공급가액 중앙값의 {ratio:.1f}배. 거래내용 및 자산계상 여부 확인')
-  if duplicate.iloc[i]:types.append('중복 계상 확인');notes.append('동일 일자·거래처·금액의 전표가 여러 건'+(' (증빙구분 상이)' if cross.iloc[i] else '')+'. 실제 별개 거래일 수 있음')
-  if r['매입매출구분']=='매입' and p['n']<3:types.append('기장 이력 부족');notes.append('이전 동일 거래처 전표 3건 미만. 계정과목 추천 보류')
+  if p['n']>=3 and pd.notna(ratio) and ratio>=3:types.append('고액 거래 확인');notes.append(f'공급가액이 같은 거래처의 과거 거래금액(중앙값)보다 {ratio:.1f}배 수준입니다. 거래내용과 자산 계상 여부를 확인해 주세요.')
+  if duplicate.iloc[i]:types.append('중복 계상 확인');notes.append('거래일자, 거래처, 금액이 같은 전표가 여러 건 있습니다'+(' (증빙구분이 다름)' if cross.iloc[i] else '')+'. 서로 다른 거래일 수 있으므로 증빙을 확인해 주세요.')
+  if r['매입매출구분']=='매입' and p['n']<3:types.append('과거 거래내역 부족');notes.append('같은 거래처의 과거 전표가 3건 미만이므로 계정과목을 추천하지 않습니다.')
   form=[]
   if any(pd.isna(r[k]) for k in ['공급가액','부가세','합계금액']):form.append('금액 입력 확인')
   elif abs(r['공급가액']+r['부가세']-r['합계금액'])>.5:form.append('공급가액·부가세 합계 확인')
   if any(not r[k] for k in ['전표번호','수임처','거래처','계정과목','증빙구분']):form.append('필수 항목 확인')
-  r.pop('_date');r.update({'점검번호':i+1,'확인구분':' / '.join(types) or '일반 검토','확인사항':' / '.join(notes) or '선별된 특이사항 없음 (정상 확정 아님)','추천계정과목':rec,'과거기장내역':evidence,'이전중앙값':p['median'],'형식점검':' / '.join(form),'우선검토':bool(set(types)-{'기장 이력 부족'}) or bool(form),'검토결과':'미검토','비고':''});out.append(r)
+  r.pop('_date');r.update({'점검번호':i+1,'확인구분':' / '.join(types) or '특이사항 없음','확인사항':' / '.join(notes) or '자동 점검에서 특이사항이 발견되지 않았습니다. 필요한 경우 증빙을 확인해 주세요.','추천계정과목':rec,'과거기장내역':evidence,'이전중앙값':p['median'],'형식점검':' / '.join(form),'우선검토':bool(set(types)-{'과거 거래내역 부족'}) or bool(form),'검토결과':'미검토','비고':''});out.append(r)
  # Missing recurring transaction candidates, only three consecutive complete preceding months, scoped to clients in current.
  missing=[];recent=h[(h['_date']>=start-pd.DateOffset(months=3))&(h['_date']<start)&(h['매입매출구분']=='매입')].copy();recent['_month']=recent['_date'].dt.to_period('M');curkeys=set(zip(d['수임처'],d['거래처'],d['매입매출구분']))
  for (cl,v),g in recent.groupby(['수임처','거래처']):
   if cl in set(d['수임처']) and g['_month'].nunique()==3 and (cl,v,'매입') not in curkeys:
-   missing.append({'수임처':cl,'거래처':v,'이전계정과목':g['계정과목'].mode().iloc[0],'확인사항':'직전 3개월 매입 발생, 당월 전표 없음. 자료 수집 완료 및 거래 종료 여부 확인','검토결과':'미검토','비고':''})
+   missing.append({'수임처':cl,'거래처':v,'이전계정과목':g['계정과목'].mode().iloc[0],'확인사항':'직전 3개월 동안 매월 매입 전표가 있었으나 당월 전표가 없습니다. 증빙 수집이 완료되었는지, 거래가 종료되었는지 확인해 주세요.','검토결과':'미검토','비고':''})
  return {'전표':json.loads(pd.DataFrame(out).to_json(orient='records',force_ascii=False)),'정기거래':missing,'검토월':month,'과거건수':len(h)}
 if __name__=='__main__':train()
